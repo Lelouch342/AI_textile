@@ -6,37 +6,82 @@ import open_clip
 import chromadb
 from dotenv import load_dotenv
 from fastapi import HTTPException
+import io
+from huggingface_hub import InferenceClient
+from PIL import Image
 
 # Load environment variables
 load_dotenv()
 
 # --- Hugging Face API Setup ---
 HF_API_KEY = os.getenv("HF_API_KEY")
-HF_MODEL_URL = "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0"
+HF_MODEL_NAME = "stabilityai/stable-diffusion-xl-base-1.0"
 
 def generate_image_service(prompt: str):
     """
-    Calls Hugging Face API to generate an image from text.
+    Generates an image using both text and image RAG for inspiration.
+    Uses the text RAG for contextual info and image RAG for stylistic grounding.
     """
-    headers = {"Authorization": f"Bearer {HF_API_KEY}"}
-    payload = {"inputs": prompt, "options": {"wait_for_model": True}}
+    if not HF_API_KEY:
+        raise HTTPException(status_code=500, detail="Missing HF_API_KEY in environment variables.")
 
-    response = requests.post(HF_MODEL_URL, headers=headers, json=payload)
+    try:
+        # --- Step 1: Image-based retrieval (existing)
+        retrieved_images = retrieve_images_service(prompt)
+        crafts = {r["craft"].lower() for r in retrieved_images["results"]}
+        known_crafts = {"gond", "kalamkari", "kasuti"}
 
-    if response.status_code != 200:
-        if "loading" in response.text.lower():
-            raise HTTPException(status_code=503, detail="Model is loading, please try again shortly.")
-        raise HTTPException(status_code=response.status_code, detail=response.text)
+        # Determine which known crafts were mentioned or retrieved
+        mentioned_crafts = [c for c in known_crafts if c in prompt.lower()]
+        relevant_crafts = mentioned_crafts or list(crafts)
 
-    # Handle different response types
-    content_type = response.headers.get("content-type", "")
-    if "application/json" in content_type:
-        data = response.json()
-        if isinstance(data, list) and "generated_image" in data[0]:
-            return base64.b64decode(data[0]["generated_image"])
-        raise HTTPException(status_code=422, detail="Unexpected JSON response format from model.")
-    else:
-        return response.content
+        # --- Step 2: Text-based retrieval (new)
+        text_contexts = []
+        try:
+            text_collection = client.get_collection("textiles")
+            for craft in relevant_crafts:
+                text_result = text_collection.query(
+                    query_texts=[craft],
+                    n_results=1
+                )
+                if text_result["documents"] and len(text_result["documents"][0]) > 0:
+                    snippet = text_result["documents"][0][0]
+                    text_contexts.append(snippet)
+        except Exception as e:
+            print(f"⚠️ Text RAG retrieval failed: {e}")
+
+        context_text = " ".join(text_contexts).strip()
+
+        # --- Step 3: Combine prompt dynamically
+        if relevant_crafts and context_text:
+            combined_prompt = (
+                f"{prompt}. Inspired by {', '.join(relevant_crafts)} textile crafts. "
+                f"Context: {context_text}"
+            )
+        elif relevant_crafts:
+            combined_prompt = f"{prompt}. Inspired by {', '.join(relevant_crafts)} textile crafts."
+        else:
+            combined_prompt = prompt
+
+        print("🧵 Final prompt:", combined_prompt)
+
+        # --- Step 4: Generate image via Hugging Face
+        client_hf = InferenceClient(api_key=HF_API_KEY)
+        image: Image.Image = client_hf.text_to_image(
+            combined_prompt,
+            model=HF_MODEL_NAME,
+        )
+
+        # Convert image to bytes
+        img_bytes = io.BytesIO()
+        image.save(img_bytes, format="PNG")
+        img_bytes = img_bytes.getvalue()
+
+        return img_bytes
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Image generation failed: {e}")
+
 
 
 # --- Chroma + CLIP Setup for Retrieval ---

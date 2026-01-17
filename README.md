@@ -156,7 +156,7 @@ npm install
 
 #### 3. Run Development Server
 ```bash
-npm run dev
+npm run dev  OR   npx vite
 ```
 
 Frontend runs at **http://localhost:5173**
