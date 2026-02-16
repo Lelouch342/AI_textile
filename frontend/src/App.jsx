@@ -33,6 +33,13 @@ function App() {
     setLoading(false);
   };
 
+  const handleDownload = () => {
+    const link = document.createElement("a");
+    link.href = `data:image/png;base64,${image}`;
+    link.download = "generated_image.png";
+    link.click();
+  };
+
   return (
     <div className={styles.container}>
       <h1>Textile Design Generator</h1>
@@ -52,11 +59,27 @@ function App() {
       </div>
 
       {image && (
-        <img
-          src={image}
-          alt="Generated design"
-          className={styles.result}
-        />
+        <div className={styles.resultContainer}>
+    <img
+      src={image}
+      alt="Generated design"
+      className={styles.result}
+    />
+    <br></br>
+    <button
+      onClick={() => {
+        const link = document.createElement("a");
+        link.href = image.startsWith("data:")
+          ? image                // base64 data URL
+          : `${image}`;          // direct image URL
+        link.download = "generated_design.png";
+        link.click();
+      }}
+      className={styles.downloadBtn}
+    >
+      ⬇️ Download
+    </button>
+  </div>
       )}
     </div>
   );
