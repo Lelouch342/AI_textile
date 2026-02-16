@@ -17,11 +17,22 @@ model, _, preprocess = open_clip.create_model_and_transforms(
 model.eval()
 print("✅ Model loaded.")
 
+# -------- Clear old image embeddings (RUN ONCE) --------
+try:
+    old = collection.get()
+    if old and old.get("ids"):
+        collection.delete(ids=old["ids"])
+        print(f"🧹 Cleared {len(old['ids'])} old image embeddings.")
+except Exception as e:
+    print("⚠️ Skipping image cleanup:", e)
+
+
 # --- Prepare data ---
 base_dir = "textile_data"
 ids, metas, embeddings = [], [], []
 
 for craft_folder in os.listdir(base_dir):
+    craft_folder = craft_folder.lower()
     folder_path = os.path.join(base_dir, craft_folder)
     if not os.path.isdir(folder_path):
         continue
@@ -39,7 +50,12 @@ for craft_folder in os.listdir(base_dir):
                     embedding = image_features.squeeze().cpu().numpy().tolist()
 
                 ids.append(f"{craft_folder}_{filename}")
-                metas.append({"craft": craft_folder, "path": file_path})
+                metas.append({
+                    "style": craft_folder.lower(),
+                    "path": file_path,
+                    "type": "image"
+                })
+
                 embeddings.append(embedding)
 
             except Exception as e:
@@ -48,6 +64,6 @@ for craft_folder in os.listdir(base_dir):
 # --- Add to Chroma ---
 if embeddings:
     collection.add(ids=ids, embeddings=embeddings, metadatas=metas)
-    print(f"✅ Added {len(embeddings)} image embeddings for Gond, Kalamkari, and Kasuti.")
+    print(f"✅ Added {len(embeddings)} image embeddings")
 else:
     print("❌ No embeddings generated. Check your image folders.")
