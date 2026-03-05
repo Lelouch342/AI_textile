@@ -51,9 +51,10 @@ for craft_folder in os.listdir(base_dir):
 
                 ids.append(f"{craft_folder}_{filename}")
                 metas.append({
-                    "style": craft_folder.lower(),
+                    "craft": craft_folder.lower(),
                     "path": file_path,
-                    "type": "image"
+                    "type": "image",
+                    "authority": True
                 })
 
                 embeddings.append(embedding)

@@ -1,6 +1,7 @@
 import chromadb
 from chromadb.utils import embedding_functions
 import os
+import re
 
 # -------------------------
 # Chroma setup (unchanged)
@@ -41,30 +42,48 @@ for root, _, files in os.walk(data_dir):
 
         file_path = os.path.join(root, filename)
 
-        # 🔑 Determine style
+        # 🔑 Determine craft/style
         if root == data_dir:
-            # Case 1: loose file → paithani.txt → paithani
             style = os.path.splitext(filename)[0].lower()
         else:
-            # Case 2: inside folder → textile_data/gond/file.txt → gond
             style = os.path.basename(root).lower()
 
         with open(file_path, "r", encoding="utf-8") as f:
             text = f.read().strip()
 
         if not text:
-            continue  # skip empty files
+            continue
 
-        texts.append(text)
-        ids.append(f"text_{style}_{filename}")
-        metadatas.append({
-            "style": style,
-            "type": "text",
-            "authority": True
-        })
+        # -------------------------
+        # Chunk by headers (##)
+        # -------------------------
+        sections = re.split(r"\n##\s+", text)
+
+        for section in sections:
+            if not section.strip():
+                continue
+
+            lines = section.split("\n", 1)
+
+            header = lines[0].strip().lower().replace(" ", "_")
+            content = lines[1].strip() if len(lines) > 1 else ""
+
+            if not content:
+                continue
+
+            texts.append(content)
+
+            ids.append(f"text_{style}_{header}_{len(ids)}")
+
+            metadatas.append({
+                "craft": style,
+                "section": header,
+                "type": "text",
+                "authority": True
+            })
 
 
-print(f"📄 Found {len(texts)} textile descriptions")
+print(f"📄 Found {len(texts)} textile sections")
 
 if not texts:
     raise RuntimeError("❌ No valid textile files found. Check textile_data directory.")

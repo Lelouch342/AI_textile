@@ -2,25 +2,37 @@ import os
 
 TEXTILE_DB_PATH = "textile_data"
 
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+
+
 def load_craft_registry():
-    image_crafts = {
-        d.lower()
-        for d in os.listdir(TEXTILE_DB_PATH)
-        if os.path.isdir(os.path.join(TEXTILE_DB_PATH, d))
-    }
+    
+    image_crafts = set()
+    text_crafts = set()
 
-    text_crafts = {
-        os.path.splitext(f)[0].lower()
-        for f in os.listdir(TEXTILE_DB_PATH)
-        if f.endswith(".txt")
-    }
+    for item in os.listdir(TEXTILE_DB_PATH):
 
-    # Detect description files inside image folders
-    for craft in image_crafts:
-        desc_path = os.path.join(TEXTILE_DB_PATH, craft, f"{craft}_description.txt")
-        if os.path.exists(desc_path):
+        item_path = os.path.join(TEXTILE_DB_PATH, item)
+
+        # --- Case 1: craft folder (may contain images + txt) ---
+        if os.path.isdir(item_path):
+
+            craft = item.lower()
+
+            files = os.listdir(item_path)
+
+            # detect images
+            if any(f.lower().endswith(IMAGE_EXTENSIONS) for f in files):
+                image_crafts.add(craft)
+
+            # detect text description
+            if any(f.lower().endswith(".txt") for f in files):
+                text_crafts.add(craft)
+
+        # --- Case 2: standalone text craft ---
+        elif item.lower().endswith(".txt"):
+
+            craft = os.path.splitext(item)[0].lower()
             text_crafts.add(craft)
-
-    text_crafts = text_crafts.intersection(image_crafts)
 
     return image_crafts, text_crafts

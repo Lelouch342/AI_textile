@@ -73,12 +73,12 @@ def retrieve_images_service(query: str, style: str | None = None):
 
     results = image_collection.query(
         query_embeddings=embedding.tolist(),
-        n_results=5,
+        n_results=3,   # reduced from 5
         where=where,
         include=["metadatas", "distances"]
     )
 
-    output = []
+    items = []
 
     if results["ids"]:
 
@@ -87,14 +87,22 @@ def retrieve_images_service(query: str, style: str | None = None):
             results["metadatas"][0],
             results["distances"][0]
         ):
-            output.append({
+
+            score = 1 - dist
+
+            if score < 0.2:
+                continue
+
+            items.append({
                 "id": id_,
                 "craft": meta.get("craft", "unknown"),
                 "path": meta.get("path", ""),
-                "score": round(1 - dist, 3)
+                "score": round(score, 3)
             })
 
-    return {"results": output}
+    items = sorted(items, key=lambda x: x["score"], reverse=True)
+
+    return {"results": items}
 
 # ------------------------
 # Main Generation Service
@@ -121,11 +129,16 @@ def generate_image_service(prompt: str):
             c for c in IMAGE_CRAFTS if c in prompt_lower
         ]
 
-        # Pick primary style (first match)
-        style = active_text_crafts[0] if active_text_crafts else None
+        # Pick primary style (priority: image craft > text craft)
+        # Note: If craft has images, it always has text too
+        style = None
+        if active_image_crafts:
+            style = active_image_crafts[0]
+        elif active_text_crafts:
+            style = active_text_crafts[0]
 
         # --------------------
-        # Text RAG (ONLY if text exists)
+        # Text RAG (if style exists)
         # --------------------
 
         context_text = ""
@@ -137,7 +150,7 @@ def generate_image_service(prompt: str):
                 n_results=1,
                 where={
                     "$and": [
-                        {"style": style},
+                        {"craft": style},
                         {"authority": True}
                     ]
                 }
@@ -151,22 +164,30 @@ def generate_image_service(prompt: str):
                 context_text = text_result["documents"][0][0]
 
         # --------------------
-        # Image RAG (visual only)
+        # Image RAG (ONLY if craft has images)
         # --------------------
 
-        if active_image_crafts:
-            retrieve_images_service(prompt, style=active_image_crafts[0])
-        else:
-            retrieve_images_service(prompt)
+        context_images = ""
+
+        if style and style in IMAGE_CRAFTS:
+            image_results = retrieve_images_service(prompt, style=style)
+            
+            if image_results.get("results"):
+                # Extract craft names from retrieved images for context
+                image_crafts_found = [r["craft"] for r in image_results["results"]]
+                context_images = f"Visual references from: {', '.join(set(image_crafts_found))}"
 
         # --------------------
         # Prompt assembly
         # --------------------
 
-        combined_prompt = prompt
+        combined_prompt = f"{prompt}, intricate textile pattern, ornamental craft detailing"
 
         if context_text:
-            combined_prompt = f"{prompt}. Context: {context_text}"
+            combined_prompt = f"{combined_prompt}. Context: {context_text}"
+
+        if context_images:
+            combined_prompt = f"{combined_prompt}. {context_images}"
 
         print("🧵 Final prompt:", combined_prompt)
 
@@ -178,20 +199,27 @@ def generate_image_service(prompt: str):
 
         negative_prompt = """
         photorealistic, realistic, 3d render, gradient shading,
-        smooth lighting, watercolor blend, soft shadow,
-        modern digital art
+        smooth lighting, modern digital illustration,
+        soft shadows, depth blur, cinematic lighting,
+        watercolor wash, oil painting style,
+
+        extra limbs, extra legs, extra arms,
+        mutated anatomy, distorted body,
+        duplicate limbs, bad proportions,
+        extra head, duplicate head,
+        broken symmetry, asymmetrical body,
+        cropped figure, incomplete motif
         """
 
         image: Image.Image = client_hf.text_to_image(
-            combined_prompt,
+            prompt=combined_prompt,
             model=HF_MODEL_NAME,
-            parameters={
-                "negative_prompt": negative_prompt,
-                "guidance_scale": 8.5,
-                "num_inference_steps": 30,
-                "seed": 42   # 👈 FIXED SEED
-            }
+            negative_prompt=negative_prompt,
+            guidance_scale=5.5,
+            num_inference_steps=40,
+            seed=42
         )
+
 
         img_bytes = io.BytesIO()
         image.save(img_bytes, format="PNG")
